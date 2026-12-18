@@ -79,11 +79,21 @@ jobs:
           sha256sum -c SHA256SUMS
           client=$(ls sb-live-client-*.tar.gz)
           sidecar=$(ls sb-live-sidecar-*.tar.gz)
-          tar tzf "$client"  | grep -qE '^[^/]+/client/\.client/client\.js$'  || { echo "::error::$client has no client bundle"; exit 1; }
-          tar tzf "$client"  | grep -qE '^[^/]+/client/service_worker\.js$'   || { echo "::error::$client has no service worker"; exit 1; }
-          tar tzf "$sidecar" | grep -qE '^[^/]+/sidecar/server\.mjs$'         || { echo "::error::$sidecar has no server.mjs"; exit 1; }
-          tar tzf "$sidecar" | grep -qE '^[^/]+/sidecar/node_modules/yjs/'     || { echo "::error::$sidecar has no yjs"; exit 1; }
-          tar tzf "$sidecar" | grep -qE '^[^/]+/NOTICE$'                       || { echo "::error::$sidecar carries no NOTICE"; exit 1; }
+          # The listings go to files FIRST: under pipefail a `tar | grep -q` that
+          # matches fails the step, because grep exits and tar takes SIGPIPE.
+          tar tzf "$client"  > client.members
+          tar tzf "$sidecar" > sidecar.members
+          bad=0
+          want() { # want <listing> <regex> <what must be in the tar>
+            if grep -qE "$2" "$1"; then echo "ok: $3"; else echo "::error::$1 lacks $3"; bad=1; fi
+          }
+          want client.members  '^[^/]+/client/[.]client/client[.]js$'  'client/.client/client.js'
+          want client.members  '^[^/]+/client/service_worker[.]js$'    'client/service_worker.js'
+          want client.members  '^[^/]+/NOTICE$'                        'NOTICE'
+          want sidecar.members '^[^/]+/sidecar/server[.]mjs$'          'sidecar/server.mjs'
+          want sidecar.members '^[^/]+/sidecar/node_modules/yjs/'      'sidecar/node_modules/yjs'
+          want sidecar.members '^[^/]+/NOTICE$'                        'NOTICE'
+          [ "$bad" -eq 0 ] || exit 1
           # The commit the artifacts say they are is the commit this ran on.
           tmp=$(mktemp -d); tar xzf "$sidecar" -C "$tmp"
           if [ "$(cat "$tmp"/*/SOURCE_COMMIT)" != "$GITHUB_SHA" ]; then
