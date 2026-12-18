@@ -1,0 +1,21 @@
+{
+  "name": "sb-live",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "keywords": [
+    "bb-plugin"
+  ],
+  "engines": {
+    "bb": ">=0.51"
+  },
+  "bb": {
+    "name": "sb-live",
+    "description": "Live co-editing of Markdown pages (Yjs): remote cursors with names, presence, no lost characters. Scratch space only.",
+    "branding": {
+      "icon": "Users"
+    },
+    "server": "./bb-plugin/server.ts"
+  },
+  "dependencies": {}
+}
