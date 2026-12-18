@@ -64,7 +64,11 @@ export function rebaseInto(ytext, base, local) {
 }
 
 async function main() {
-  const me = await getJSON("/me").then((j) => j.user, () => "offline");
+  // App shell (web/sw.js): classic, scoped to this route; a failure only costs offline reload.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register(base + "/sw.js").catch((e) => console.warn("[sb-live] sw", e));
+  const ME = "sb-live:" + location.host + base + ":me";
+  const me = await getJSON("/me").then((j) => { if (j.user) localStorage.setItem(ME, j.user); return j.user; },
+    () => localStorage.getItem(ME) || "offline");
   const pages = await getJSON("/pages").then((j) => j.pages, () => []);
   const params = new URLSearchParams(location.search);
   const page = params.get("page") || pages[0] || "Scratch";
