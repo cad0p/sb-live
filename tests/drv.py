@@ -1,6 +1,7 @@
 """Shared helpers: attach to the tabs in tabs.json."""
-import base64, json, sys, time
-sys.path.insert(0, "/home/pier/personal/github/pc-host/tools/verification-browser")
+import base64, json, os, sys, time
+# The CDP helper this lab script drives. Point SB_LIVE_BROWSER at a checkout of it.
+sys.path.insert(0, os.environ.get("SB_LIVE_BROWSER", "."))
 import soft_authn as SA, cdp
 DB = json.load(open("/data/tmp/sb-live/tabs.json"))
 _tg = {t["id"]: t for t in cdp.targets()}

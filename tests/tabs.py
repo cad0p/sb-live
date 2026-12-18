@@ -2,7 +2,7 @@
 """tabs.py open <name> <url> [...more names]: one fresh BrowserContext + tab per name (separate cookie jars).
    tabs.py close: close every tab/context recorded in tabs.json."""
 import json, os, sys, time
-sys.path.insert(0, "/home/pier/personal/github/pc-host/tools/verification-browser")
+sys.path.insert(0, os.environ.get("SB_LIVE_BROWSER", "."))
 import cdp
 F = "/data/tmp/sb-live/tabs.json"
 db = json.load(open(F)) if os.path.exists(F) else {}

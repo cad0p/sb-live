@@ -1,0 +1,106 @@
+name: release
+
+# A tag `v<version>-sb<silverbullet-tag>` (e.g. v0.1.1-sb2.12.1) builds the two
+# artifacts from THAT commit and publishes them with their sha256s. Nothing is
+# uploaded that this workflow did not build twice and find byte-identical.
+on:
+  push:
+    tags:
+      - "v*-sb*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Set up the pinned Node
+        # SilverBullet 2.12.1's own engines: node >= 24.13.0. Pinned, not "24.x":
+        # the bundle is only reproducible against one builder.
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.24.0"
+
+      - name: Read the tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          version="${tag#v}"
+          case "$version" in
+            *-sb*) sb_tag="${version##*-sb}" ;;
+            *) echo "::error::tag $tag is not v<version>-sb<silverbullet-tag>"; exit 1 ;;
+          esac
+          pkg_version="$(node -p 'require("./package.json").version')"
+          if [ "$version" != "$pkg_version-sb$sb_tag" ]; then
+            echo "::error::tag $tag does not match package.json version $pkg_version (expected v$pkg_version-sb<sbtag>)"
+            exit 1
+          fi
+          echo "sb_tag=$sb_tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build and pack, twice
+        # Two builds of the same commit, byte-compared. A release that cannot
+        # reproduce itself is not published: the sha256 in the notes is the
+        # claim, and this step is what makes the claim checkable by hand.
+        env:
+          SB_TAG: ${{ steps.tag.outputs.sb_tag }}
+        run: |
+          set -euo pipefail
+          scripts/release-pack.sh "$SB_TAG" "$PWD/dist-a"
+          scripts/release-pack.sh "$SB_TAG" "$PWD/dist-b"
+          status=0
+          for f in dist-a/*.tar.gz; do
+            if cmp -s "$f" "dist-b/$(basename "$f")"; then
+              echo "reproducible: $(basename "$f")"
+            else
+              echo "::error::not reproducible: $(basename "$f") differs between two builds of ${GITHUB_SHA}"
+              status=1
+            fi
+          done
+          exit $status
+
+      - name: Check the artifacts hold what they claim
+        env:
+          SB_TAG: ${{ steps.tag.outputs.sb_tag }}
+        run: |
+          set -euo pipefail
+          cd dist-a
+          sha256sum -c SHA256SUMS
+          client=$(ls sb-live-client-*.tar.gz)
+          sidecar=$(ls sb-live-sidecar-*.tar.gz)
+          tar tzf "$client"  | grep -qE '^[^/]+/client/\.client/client\.js$'  || { echo "::error::$client has no client bundle"; exit 1; }
+          tar tzf "$client"  | grep -qE '^[^/]+/client/service_worker\.js$'   || { echo "::error::$client has no service worker"; exit 1; }
+          tar tzf "$sidecar" | grep -qE '^[^/]+/sidecar/server\.mjs$'         || { echo "::error::$sidecar has no server.mjs"; exit 1; }
+          tar tzf "$sidecar" | grep -qE '^[^/]+/sidecar/node_modules/yjs/'     || { echo "::error::$sidecar has no yjs"; exit 1; }
+          tar tzf "$sidecar" | grep -qE '^[^/]+/NOTICE$'                       || { echo "::error::$sidecar carries no NOTICE"; exit 1; }
+          # The commit the artifacts say they are is the commit this ran on.
+          tmp=$(mktemp -d); tar xzf "$sidecar" -C "$tmp"
+          if [ "$(cat "$tmp"/*/SOURCE_COMMIT)" != "$GITHUB_SHA" ]; then
+            echo "::error::SOURCE_COMMIT is not $GITHUB_SHA"; exit 1
+          fi; rm -rf "$tmp"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SB_TAG: ${{ steps.tag.outputs.sb_tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            dist-a/sb-live-client-*.tar.gz \
+            dist-a/sb-live-sidecar-*.tar.gz \
+            dist-a/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "sb-live ${{ steps.tag.outputs.version }} for SilverBullet $SB_TAG" \
+            --notes-file dist-a/RELEASE_NOTES.md
