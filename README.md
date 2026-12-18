@@ -37,7 +37,12 @@ Drivers are in `tests/` (CDP against a Chromium on :9333; they are lab scripts, 
 
 ## v1 limits
 
-- If a tab is reloaded while offline, its unsynced edits are lost. y-indexeddb is next.
+- Offline persistence:
+  - The bb plugin (A2) keeps each page's Y.Doc in IndexedDB (y-indexeddb). Edits made while offline survive a closed tab and merge when the tab reopens online.
+  - If the server lost its room state, a room epoch (`GET /room`, `?epoch=` on the socket, close code 4409) makes the client rebase its edits as a text diff instead of a raw Yjs merge, so nothing is duplicated.
+  - Tested in `bb-plugin/test/t_idb.py`.
+  - The SilverBullet client patch does not have this yet: if its tab is reloaded while offline, the unsynced edits are lost.
+  - Reopening a page while the server is unreachable needs an app-shell cache, which neither has yet.
 - SilverBullet's service worker is disabled (`SB_DISABLE_SERVICE_WORKER=1`), which is online mode.
 - Page rename or delete while the page is live, and multi-user (accounts) mode, are not tested yet.
 - Undo uses the Yjs undo manager, so it only undoes your own edits.
