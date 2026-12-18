@@ -1,0 +1,338 @@
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/client/codemirror/editor_state.ts /data/tmp/sb-live/sbclient/client/codemirror/editor_state.ts
+--- a/client/codemirror/editor_state.ts	2026-10-12 08:17:40.000000000 +0200
++++ b/client/codemirror/editor_state.ts	2026-12-18 02:48:13.998439469 +0100
+@@ -59,6 +59,7 @@
+ import { cleanModePlugins } from "./clean.ts";
+ import { conflictMarkers } from "./conflict_markers.ts";
+ import { documentExtension, pasteLinkExtension } from "./editor_paste.ts";
++import { currentLive } from "../live/live.ts";
+ import { externalPresence } from "./external_presence.ts";
+ import {
+   frontmatterFoldingExtension,
+@@ -93,11 +94,24 @@
+   text: string,
+   readOnly: boolean,
+   selection?: EditorSelection,
++  // sb-live: the live-collab extension for this page, when it is live.
++  extraExtensions: any[] = [],
+ ): EditorState {
++  // sb-live: every state built for a live page (including rebuildEditorState
++  // after a config or plug reload) carries the collab binding, and starts from
++  // the room's text, which the binding requires.
++  const live =
++    mode.kind === "page" && !readOnly ? currentLive(mode.pageName) : undefined;
++  if (live) {
++    text = live.ytext.toString();
++    if (!extraExtensions.length) extraExtensions = [live.extension];
++    if (selection && selection.main.head > text.length) selection = undefined;
++  }
+   return EditorState.create({
+     doc: text,
+     selection,
+     extensions: [
++      ...extraExtensions,
+       buildSharedEditorExtensions(client, mode, readOnly),
+       mode.kind === "page"
+         ? buildPageExtensions(client, mode.pageName)
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/client/content_manager.ts /data/tmp/sb-live/sbclient/client/content_manager.ts
+--- a/client/content_manager.ts	2026-10-12 08:17:40.000000000 +0200
++++ b/client/content_manager.ts	2026-12-18 02:46:58.876995295 +0100
+@@ -45,6 +45,7 @@
+   resolveDocumentEditor,
+ } from "./document_editor_resolver.ts";
+ import { computeExternalChanges } from "./external_merge.ts";
++import { closeLive, currentLive, openLive } from "./live/live.ts";
+ import { parsePageMetaLastModified } from "./lib/page_meta.ts";
+ import { parseMarkdown } from "./markdown_parser/parser.ts";
+ import { browserMediaCapabilities, type MediaCapabilities } from "./media.ts";
+@@ -229,6 +230,12 @@
+             const path = this.client.currentPath();
+             const pageName = getNameFromPath(path);
+ 
++            // sb-live: the sidecar owns the .md of a live page; nothing to write.
++            if (currentLive(pageName)) {
++              this.client.ui.viewDispatch({ type: "page-saved" });
++              return resolve();
++            }
++
+             const divergentBase = this.settlePendingExternal();
+             if (divergentBase !== undefined) {
+               await this.client
+@@ -513,12 +520,14 @@
+ 
+     let doc;
+     let markerIndex = -1;
++    let isNewPage = false;
+     try {
+       doc = await this.client.space.readPage(pageName);
+     } catch (e: any) {
+       if (e.message !== notFoundError.message) {
+         throw e;
+       }
++      isNewPage = true;
+ 
+       console.log(`Page doesn't exist, creating new page: ${pageName}`);
+ 
+@@ -590,11 +599,22 @@
+       this.lastKnownDiskModified = parsePageMetaLastModified(
+         doc.meta.lastModified,
+       );
++      // sb-live: join the page's live room; its text is authoritative.
++      const live =
++        doc.meta.perm === "ro" || this.client.isReadOnlyMode()
++          ? (closeLive(), undefined)
++          : await openLive(pageName);
++      if (live && isNewPage && live.ytext.length === 0 && doc.text) {
++        live.ytext.insert(0, doc.text);
++      }
++      if (this.client.currentPath() !== path) return;
+       const editorState = createEditorState(
+         this.client,
+         this.hostEditorMode,
+-        doc.text,
++        live ? live.ytext.toString() : doc.text,
+         doc.meta.perm === "ro",
++        undefined,
++        live ? [live.extension] : [],
+       );
+       this.client.editorView.setState(editorState);
+       performance.mark("sb:page-content");
+@@ -755,6 +775,17 @@
+   ): boolean {
+     // A withheld update is newer than the base, so it -- not the base -- is
+     // the high-water mark while one is outstanding.
++    // sb-live: a live page's buffer is fed by the room, never by disk reloads
++    // (the sidecar merges disk writes into the room itself).
++    if (
++      this.hostEditorMode?.kind === "page" &&
++      currentLive(this.hostEditorMode.pageName)
++    ) {
++      this.pendingExternal = undefined;
++      this.lastKnownDiskText = newText;
++      this.lastKnownDiskModified = modified;
++      return false;
++    }
+     const seenModified =
+       this.pendingExternal?.modified ?? this.lastKnownDiskModified;
+     if (
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/client/live/live.ts /data/tmp/sb-live/sbclient/client/live/live.ts
+--- a/client/live/live.ts	1970-01-01 01:00:00.000000000 +0100
++++ b/client/live/live.ts	2026-12-18 02:51:54.186827770 +0100
+@@ -0,0 +1,193 @@
++// sb-live: Google-Docs-style live co-editing for a page, layered on the stock
++// editor. One Y.Doc per open page, synced over a y-websocket room held by the
++// sb-live sidecar, which is the only writer of the .md while the page is live.
++// Without the sidecar (/.live/info missing) nothing here activates and the
++// client behaves exactly as upstream.
++import * as Y from "yjs";
++import { WebsocketProvider } from "y-websocket";
++import { yCollab } from "y-codemirror.next";
++import { type Extension, Prec } from "@codemirror/state";
++import { EditorView } from "@codemirror/view";
++
++type LiveInfo = { live: boolean; user: string | null };
++
++export type LiveSession = {
++  pageName: string;
++  doc: Y.Doc;
++  ytext: Y.Text;
++  provider: WebsocketProvider;
++  extension: Extension;
++  destroy(): void;
++};
++
++const COLORS = [
++  "#e8590c", "#1971c2", "#2f9e44", "#c2255c", "#6741d9", "#0c8599", "#f08c00", "#5c940d",
++];
++
++let infoPromise: Promise<LiveInfo | null> | undefined;
++let current: LiveSession | undefined;
++let presenceEl: HTMLElement | undefined;
++
++export function liveInfo(): Promise<LiveInfo | null> {
++  if (!infoPromise) {
++    infoPromise = fetch(".live/info", { cache: "no-store" })
++      .then(async (r) => {
++        if (!r.ok) return null;
++        const j = await r.json();
++        return j && j.live ? (j as LiveInfo) : null;
++      })
++      .catch(() => null);
++  }
++  return infoPromise;
++}
++
++const ADJ = ["Amber", "Brisk", "Calm", "Dapper", "Eager", "Fuzzy", "Gentle", "Lucky", "Merry", "Nimble", "Quiet", "Sunny"];
++const ANI = ["Otter", "Heron", "Lynx", "Panda", "Fox", "Koala", "Wren", "Ibex", "Badger", "Gecko", "Puffin", "Yak"];
++
++function localName(info: LiveInfo): string {
++  const stored = localStorage.getItem("sb-live-name");
++  if (stored) return stored;
++  if (info.user) return info.user;
++  const n = `${ADJ[Math.floor(Math.random() * ADJ.length)]} ${ANI[Math.floor(Math.random() * ANI.length)]}`;
++  localStorage.setItem("sb-live-name", n);
++  return n;
++}
++
++function colorFor(name: string, clientID: number): string {
++  let h = 0;
++  for (const c of name + ":" + (clientID % 7)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
++  return COLORS[h % COLORS.length];
++}
++
++export function currentLive(pageName?: string): LiveSession | undefined {
++  if (!current) return undefined;
++  if (pageName !== undefined && current.pageName !== pageName) return undefined;
++  return current;
++}
++
++export function closeLive() {
++  current?.destroy();
++  current = undefined;
++  renderPresence();
++}
++
++/**
++ * Joins the live room for a page. Resolves once the first sync with the
++ * sidecar is complete (so ytext holds the authoritative text), or undefined
++ * when live editing is unavailable, in which case the caller falls back to the
++ * classic save path.
++ */
++export async function openLive(
++  pageName: string,
++  timeoutMs = 4000,
++): Promise<LiveSession | undefined> {
++  if (current?.pageName === pageName) return current;
++  closeLive();
++  const info = await liveInfo();
++  if (!info) return undefined;
++
++  const doc = new Y.Doc();
++  const ytext = doc.getText("md");
++  const base = new URL(".live/ws", document.baseURI);
++  base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
++  const provider = new WebsocketProvider(base.toString(), encodeURIComponent(pageName), doc, {
++    // Reconnect fast: a dropped link is the common "offline" case.
++    maxBackoffTime: 2500,
++  });
++  const name = localName(info);
++  const color = colorFor(name, doc.clientID);
++  provider.awareness.setLocalStateField("user", { name, color, colorLight: color + "33" });
++
++  const synced = await new Promise<boolean>((resolve) => {
++    if (provider.synced) return resolve(true);
++    const t = setTimeout(() => resolve(false), timeoutMs);
++    provider.once("sync", (s: boolean) => {
++      clearTimeout(t);
++      resolve(s);
++    });
++  });
++  if (!synced) {
++    console.warn("[live] no sync from sidecar, falling back to classic editing", pageName);
++    provider.destroy();
++    doc.destroy();
++    return undefined;
++  }
++
++  const undoManager = new Y.UndoManager(ytext);
++  const extension = [
++    Prec.highest(yCollab(ytext, provider.awareness, { undoManager })),
++    EditorView.theme({
++      // Google Docs keeps the name flag visible; y-codemirror shows it on hover.
++      ".cm-ySelectionInfo": { opacity: "1", transitionDelay: "0s", fontFamily: "sans-serif", fontSize: "11px", top: "-1.25em" },
++      ".cm-ySelectionCaret": { borderLeftWidth: "2px" },
++    }),
++  ];
++  const onAwareness = () => renderPresence();
++  provider.awareness.on("change", onAwareness);
++  const onStatus = () => renderPresence();
++  provider.on("status", onStatus);
++
++  const session: LiveSession = {
++    pageName,
++    doc,
++    ytext,
++    provider,
++    extension,
++    destroy() {
++      provider.awareness.off("change", onAwareness);
++      provider.off("status", onStatus);
++      provider.destroy();
++      undoManager.destroy();
++      doc.destroy();
++    },
++  };
++  current = session;
++  (globalThis as any).sbLive = session; // for measurement and debugging
++  renderPresence();
++  return session;
++}
++
++function renderPresence() {
++  if (!presenceEl) {
++    presenceEl = document.createElement("div");
++    presenceEl.id = "sb-live-presence";
++    presenceEl.style.cssText =
++      "position:fixed;bottom:12px;right:12px;z-index:1000;display:flex;gap:4px;align-items:center;font:12px sans-serif;pointer-events:auto;background:rgba(127,127,127,.15);backdrop-filter:blur(4px);padding:4px 8px;border-radius:16px";
++    document.body.appendChild(presenceEl);
++  }
++  const s = current;
++  if (!s) {
++    presenceEl.replaceChildren();
++    return;
++  }
++  const items: HTMLElement[] = [];
++  const dot = document.createElement("span");
++  const connected = s.provider.wsconnected;
++  dot.title = connected ? "Live: connected" : "Live: offline, edits are kept and merge on reconnect";
++  dot.textContent = connected ? "● live" : "○ offline";
++  dot.style.cssText = `color:${connected ? "#2f9e44" : "#c92a2a"};margin-right:4px`;
++  items.push(dot);
++  const states = Array.from(s.provider.awareness.getStates().entries());
++  states.sort((a, b) => (a[0] === s.doc.clientID ? -1 : b[0] === s.doc.clientID ? 1 : a[0] - b[0]));
++  for (const [id, st] of states) {
++    const u = (st as any).user;
++    if (!u) continue;
++    const b = document.createElement("span");
++    const initials = String(u.name).split(/\s+/).map((w: string) => w[0]).join("").slice(0, 2).toUpperCase();
++    b.textContent = initials;
++    b.title = u.name + (id === s.doc.clientID ? " (you, click to rename)" : "");
++    b.dataset.liveUser = u.name;
++    b.style.cssText = `display:inline-flex;width:24px;height:24px;border-radius:50%;align-items:center;justify-content:center;color:#fff;background:${u.color};${id === s.doc.clientID ? "outline:2px solid #fff;box-shadow:0 0 0 3px " + u.color + ";cursor:pointer" : ""}`;
++    if (id === s.doc.clientID) {
++      b.onclick = () => {
++        const n = prompt("Your name for live cursors", u.name);
++        if (n && n.trim()) {
++          localStorage.setItem("sb-live-name", n.trim());
++          s.provider.awareness.setLocalStateField("user", { ...u, name: n.trim() });
++        }
++      };
++    }
++    items.push(b);
++  }
++  presenceEl.replaceChildren(...items);
++}
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/package.json /data/tmp/sb-live/sbclient/package.json
+--- a/package.json	2026-10-12 08:17:40.000000000 +0200
++++ b/package.json	2026-12-18 02:44:23.785141701 +0100
+@@ -115,13 +115,18 @@
+     "gitignore-parser": "0.0.2",
+     "idb": "8.0.3",
+     "js-yaml": "^4.3.2",
++    "lib0": "^0.2.121",
+     "mime": "4.1.0",
+-    "preact": "10.29.8",
++    "preact": "^10.25.0",
+     "preact-feather": "4.3.0",
+     "react-icons": "5.7.0",
+     "sass": "^1.105.0",
+     "style-mod": "4.1.4",
+-    "turndown": "7.2.4"
++    "turndown": "7.2.4",
++    "y-codemirror.next": "^0.3.6",
++    "y-protocols": "^1.0.7",
++    "y-websocket": "^3.1.0",
++    "yjs": "^13.6.33"
+   },
+   "devDependencies": {
+     "@biomejs/biome": "2.5.14",

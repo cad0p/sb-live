@@ -1,2 +1,43 @@
 # sb-live
-Live co-editing (Yjs) for SilverBullet: client patch series + sidecar
+
+Google-Docs-style live co-editing for [SilverBullet](https://github.com/silverbulletmd/silverbullet): live keystrokes, remote cursors and selections with names and colours, presence, no lost characters, and offline edits that merge on reconnect. The `.md` file on disk stays canonical.
+
+Status: prototype (2026-12-18), built and measured against SilverBullet **2.12.1**. It is not a fork. It is two things:
+
+- `patches/<tag>/` is a patch series against a SilverBullet release tag, client only. It adds `client/live/live.ts`: a Yjs doc per open page, bound to SilverBullet's own CodeMirror editor through `y-codemirror.next`, plus awareness (cursors, name labels, a presence pill). It hooks `content_manager.ts` and `codemirror/editor_state.ts`: while a page is live, SilverBullet's own save and external-patch paths stand down.
+- `sidecar/` is a small Node server that sits in front of the **stock** SilverBullet binary:
+  - it proxies everything to SilverBullet, including SSE `/.events`;
+  - it serves the patched client bundle for `/.client/*` and `/service_worker.js`;
+  - it hosts one y-websocket room per page at `/.live/ws/<page>`.
+  
+  While a page is live, the sidecar holds its Y.Doc and is the only writer of its `.md`. It writes atomically, debounced 300 ms. A write to the file by anyone else (an agent, git, the SilverBullet API) is diffed into the doc and merges with live typing. Room state persists under `LIVE_STATE`, so a client that was offline across a sidecar restart still merges cleanly.
+
+Auth: a websocket is admitted only if SilverBullet itself answers `rw` for that page with the caller's cookie (`GET /.fs/<page>.md`, `X-Get-Meta`). Behind an auth proxy (oauth2-proxy), the proxy authenticates first.
+
+## Run it locally
+
+```sh
+scripts/build-client.sh 2.12.1 ./work          # fetch tag, apply patches, build bundle
+(cd sidecar && npm ci)
+SB_BIN=/path/to/silverbullet SPACE=/path/to/scratch-space \
+BUNDLE=$PWD/work/silverbullet-2.12.1/client_bundle/client STATE=/path/to/state \
+  scripts/run-local.sh
+```
+
+Open `http://127.0.0.1:3470/` in two windows; for separate identities use separate browser profiles. Click your own avatar in the presence pill to rename yourself.
+
+## Measured (2.12.1, three isolated browser contexts, local)
+
+- Keystroke to remote screen: p50 2.0 ms and p95 6.6 ms with 2 tabs; p50 about 5.5 ms and p95 35–50 ms with 3 tabs (background tabs are throttled).
+- 3 writers typing at the same position on the same line, 20 characters each: 60 of 60 characters landed, every tab ended with the same text, and the disk matched.
+- One client offline while another typed, then reconnect: reconnected in 0.02 s and kept both edits.
+- An external disk write during typing merged.
+
+Drivers are in `tests/` (CDP against a Chromium on :9333; they are lab scripts, not a test suite).
+
+## v1 limits
+
+- If a tab is reloaded while offline, its unsynced edits are lost. y-indexeddb is next.
+- SilverBullet's service worker is disabled (`SB_DISABLE_SERVICE_WORKER=1`), which is online mode.
+- Page rename or delete while the page is live, and multi-user (accounts) mode, are not tested yet.
+- Undo uses the Yjs undo manager, so it only undoes your own edits.
