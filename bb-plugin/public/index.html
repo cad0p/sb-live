@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sb-live</title>
+<style>
+ html,body{margin:0;height:100%;background:#111;color:#ddd;font:15px/1.5 ui-sans-serif,system-ui,sans-serif}
+ header{display:flex;gap:.5rem;align-items:center;padding:.5rem .75rem;border-bottom:1px solid #333}
+ header b{font-size:1.1rem} select,input,button{background:#1c1c1c;color:#ddd;border:1px solid #444;border-radius:6px;padding:.25rem .5rem}
+ #editor{height:calc(100% - 50px)} .cm-editor{height:100%} .cm-scroller{font-family:ui-monospace,monospace}
+ #presence{position:fixed;right:12px;bottom:12px;display:flex;gap:4px;align-items:center;background:#1c1c1c;border:1px solid #333;border-radius:20px;padding:4px 8px;font-size:12px}
+ #presence .dot{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:600}
+ #presence .me{outline:2px solid #fff}
+</style></head>
+<body>
+<header><b>sb-live</b><select id="pages"></select><input id="newpage" placeholder="new page name" size="16"><button id="go">open</button><span id="note" style="opacity:.6;font-size:12px">scratch space &middot; live for everyone signed in</span></header>
+<div id="editor"></div><div id="presence"></div>
+<script type="module" src="./editor.js"></script>
+</body></html>
