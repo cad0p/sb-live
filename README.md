@@ -17,7 +17,7 @@ Auth: a websocket is admitted only if SilverBullet itself answers `rw` for that 
 ## Run it locally
 
 ```sh
-scripts/build-client.sh 2.12.1 ./work          # fetch tag, apply patches, build bundle
+scripts/build-client.sh 2.12.1 ./work          # fetch tag, apply patches, npm ci, build bundle
 (cd sidecar && npm ci)
 SB_BIN=/path/to/silverbullet SPACE=/path/to/scratch-space \
 BUNDLE=$PWD/work/silverbullet-2.12.1/client_bundle/client STATE=/path/to/state \
@@ -25,6 +25,8 @@ BUNDLE=$PWD/work/silverbullet-2.12.1/client_bundle/client STATE=/path/to/state \
 ```
 
 Open `http://127.0.0.1:3470/` in two windows; for separate identities use separate browser profiles. Click your own avatar in the presence pill to rename yourself.
+
+The build installs from `patches/<tag>/package-lock.json` with `npm ci` and takes the client's version string from `patches/<tag>/version.json`, because the patch changes `package.json` and neither input is in the upstream tarball. Both are pinned so that the bundle is reproducible; after a `package.json` change run `scripts/build-client.sh --relock` and commit the lock it writes. The service worker alone is not reproducible: upstream's `build/build_client.ts` stamps `cache-<Date.now()>` into it on purpose.
 
 ## Measured (2.12.1, three isolated browser contexts, local)
 
