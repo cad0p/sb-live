@@ -8937,6 +8937,12 @@ function createRooms({ space, state, flushMs = 300, idleMs = 3e4, limits = {}, l
         }, "load");
         this.flushed = disk;
       } else this.flushed = this.text.toString();
+      const meta = this.doc.getMap("meta");
+      if (!meta.get("epoch")) {
+        this.doc.transact(() => meta.set("epoch", crypto.randomBytes(8).toString("hex")), "load");
+        await fsp.writeFile(stateFile(this.page), encodeStateAsUpdate(this.doc), { mode: 384 });
+      }
+      this.epoch = meta.get("epoch");
       this.flushedSnap = snapshot(this.doc);
       if (persisted && disk !== this.flushed) this.mergeDisk(disk);
       this.doc.on("update", (u, origin) => this.onUpdate(u, origin));
@@ -9114,7 +9120,13 @@ function createRooms({ space, state, flushMs = 300, idleMs = 3e4, limits = {}, l
       if (!ids) return;
       this.conns.delete(conn);
       if (ids.size) removeAwarenessStates(this.awareness, Array.from(ids), null);
-      if (this.conns.size === 0) this.idleTimer = setTimeout(() => this.close().catch((e) => log("close", e.message)), idleMs);
+      this.armIdle();
+    }
+    // Close the room after idleMs with no sockets (also after an /room probe that never connects).
+    armIdle() {
+      if (this.conns.size) return;
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => this.close().catch((e) => log("close", e.message)), idleMs);
     }
     async close() {
       if (this.conns.size) return;

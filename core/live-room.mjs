@@ -72,6 +72,16 @@ export function createRooms({ space, state, flushMs = 300, idleMs = 30000, limit
         this.doc.transact(() => { this.doc.getMap("meta").set("page", this.page); this.text.insert(0, disk); }, "load");
         this.flushed = disk;
       } else this.flushed = this.text.toString();
+      // The room's epoch names this doc's lineage. A client keeps its doc in
+      // IndexedDB across reloads; it may merge that doc's raw Y state only into the
+      // same lineage. When the server's state was lost (new epoch), merging an old
+      // lineage would duplicate the text, so the client rebases its edits instead.
+      const meta = this.doc.getMap("meta");
+      if (!meta.get("epoch")) {
+        this.doc.transact(() => meta.set("epoch", crypto.randomBytes(8).toString("hex")), "load");
+        await fsp.writeFile(stateFile(this.page), Y.encodeStateAsUpdate(this.doc), { mode: 0o600 });
+      }
+      this.epoch = meta.get("epoch");
       this.flushedSnap = Y.snapshot(this.doc);
       if (persisted && disk !== this.flushed) this.mergeDisk(disk);
       this.doc.on("update", (u, origin) => this.onUpdate(u, origin));
@@ -203,7 +213,13 @@ export function createRooms({ space, state, flushMs = 300, idleMs = 30000, limit
       if (!ids) return;
       this.conns.delete(conn);
       if (ids.size) awarenessProtocol.removeAwarenessStates(this.awareness, Array.from(ids), null);
-      if (this.conns.size === 0) this.idleTimer = setTimeout(() => this.close().catch((e) => log("close", e.message)), idleMs);
+      this.armIdle();
+    }
+    // Close the room after idleMs with no sockets (also after an /room probe that never connects).
+    armIdle() {
+      if (this.conns.size) return;
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => this.close().catch((e) => log("close", e.message)), idleMs);
     }
     async close() {
       if (this.conns.size) return;

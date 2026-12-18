@@ -7,6 +7,7 @@
 //   GET  /api/v1/plugins/sb-live/http/editor.js   prebundled CodeMirror 6 + Yjs client
 //   GET  /api/v1/plugins/sb-live/http/me          { user }
 //   GET  /api/v1/plugins/sb-live/http/pages       { pages, limits }
+//   GET  /api/v1/plugins/sb-live/http/room?page=  { epoch } (the doc lineage; see core/live-room.mjs)
 //   WS   /api/v1/plugins/sb-live/http/ws?page=..  y-websocket room
 //
 // Every route is auth "local": bb's own sign-in (behind the slice's home gate).
@@ -47,6 +48,27 @@ export default function plugin(bb: any) {
   bb.http.route("GET", "/me", (c: any) => Response.json({ user: who(c.req.raw.headers) }));
   bb.http.route("GET", "/pages", async () => Response.json({ pages: await rooms.listPages(), limits: L }));
 
+  // Opening a room (by /room or /ws) for a page that does not exist yet creates it,
+  // so both obey the page-count limit.
+  async function roomFor(page: string) {
+    if (!rooms.rooms.has(page)) {
+      const pages = await rooms.listPages();
+      if (!pages.includes(page) && pages.length >= L.maxPages) throw new Error("too many pages");
+    }
+    return rooms.get(page);
+  }
+  bb.http.route("GET", "/room", async (c: any) => {
+    const page = new URL(c.req.raw.url).searchParams.get("page") || "";
+    if (!validPage(page)) return Response.json({ error: "bad page name" }, { status: 400 });
+    try {
+      const room = await roomFor(page);
+      room.armIdle();
+      return Response.json({ epoch: room.epoch }, { headers: { "cache-control": "no-store" } });
+    } catch (e: any) {
+      return Response.json({ error: String(e.message).slice(0, 100) }, { status: 409 });
+    }
+  });
+
   bb.http.experimental_websocket("/ws", (ctx: any) => {
     const page = ctx.url.searchParams.get("page") || "";
     let room: any = null;
@@ -59,11 +81,12 @@ export default function plugin(bb: any) {
         if (sockets >= MAX_SOCKETS) return sock.close(1013, "server busy");
         sockets++; counted = true;
         try {
-          if (!rooms.rooms.has(page)) {
-            const pages = await rooms.listPages();
-            if (!pages.includes(page) && pages.length >= L.maxPages) return sock.close(4413, "too many pages");
-          }
-          room = await rooms.get(page);
+          room = await roomFor(page);
+          // A client names the lineage its doc belongs to; a socket from another
+          // lineage must not exchange raw Y state with this doc (it would duplicate
+          // the text). 4409 tells the client to rebase instead.
+          const want = ctx.url.searchParams.get("epoch");
+          if (want && want !== room.epoch) { const r = room; room = null; r.armIdle(); return sock.close(4409, "epoch"); }
           if (!room.join(conn)) room = null;
         } catch (e: any) {
           log("open refused", page, e.message);
