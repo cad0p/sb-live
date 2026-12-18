@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline persistence (y-indexeddb) + epoch rebase, against the A2 harness on :3490."""
 import sys, json, time, random, hashlib, subprocess, os
-sys.path.insert(0, "/home/pier/personal/github/pc-host/tools/verification-browser")
+sys.path.insert(0, os.environ.get("SB_LIVE_BROWSER", "."))
 import soft_authn as SA, cdp
 PAGE = "IdbTest-%04d" % random.randint(0, 9999)
 BASE = "http://127.0.0.1:3490/api/v1/plugins/sb-live/http/?page=" + PAGE

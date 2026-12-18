@@ -1,0 +1,59 @@
+# NOTICE
+
+sb-live is MIT licensed (see LICENSE). It is not a fork of SilverBullet: it is
+a patch series applied to a SilverBullet release tag, plus a sidecar server
+that sits in front of the stock SilverBullet binary.
+
+## SilverBullet (upstream)
+
+The patch in `patches/<tag>/` is a modification of SilverBullet's own client
+source, and the release artifacts ship a build of it. SilverBullet is MIT
+licensed, Copyright 2022 Zef Hemel. Its notice, as published with the tag this
+patch targets:
+
+    Copyright 2022, Zef Hemel
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of
+    this software and associated documentation files (the "Software"), to deal in
+    the Software without restriction, including without limitation the rights to
+    use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+    the Software, and to permit persons to whom the Software is furnished to do so,
+    subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+    IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Upstream: <https://github.com/silverbulletmd/silverbullet>
+
+The client artifact also carries SilverBullet's own `LICENSE.md` unmodified at
+`client/.client/LICENSE.md`, because that file is part of the build output.
+
+## Third-party code in the release artifacts
+
+The **client** artifact is SilverBullet's client bundle, so it contains
+everything SilverBullet's client bundles (CodeMirror, Lezer, and the rest); the
+licences travel with it as upstream ships them, and `client/.client/LICENSE.md`
+is the copy upstream writes into the bundle.
+
+The **sidecar** artifact ships its production dependencies in
+`sidecar/node_modules`, each with its own licence file:
+
+| package | licence |
+|---|---|
+| fast-diff | Apache-2.0 |
+| lib0 | MIT |
+| ws | MIT |
+| y-protocols | MIT |
+| yjs | MIT |
+
+The **bb plugin** (`bb-plugin/`) is built with esbuild into
+`bb-plugin/public/editor.js` and `bb-plugin/vendor/*.mjs`; those bundles are
+generated from the packages named in `bb-plugin/build.sh` and are not part of a
+release artifact.

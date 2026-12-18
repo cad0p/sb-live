@@ -3,7 +3,7 @@
 with this device's edits, and they merge when the server is back. Against the A2 harness
 (:3490, restarted by a2h.sh). Run on a PRIVATE browser: CDP_PORT=<n> (agent-browser.sh start --port auto)."""
 import sys, json, time, random, subprocess, os
-sys.path.insert(0, "/home/pier/personal/github/pc-host/tools/verification-browser")
+sys.path.insert(0, os.environ.get("SB_LIVE_BROWSER", "."))
 import soft_authn as SA, cdp
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = "test-shell-%04d" % random.randint(0, 9999)

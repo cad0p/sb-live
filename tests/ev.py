@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ev.py <target> <js|@file> [nav-url]: evaluate (awaiting promises) in a tab, print JSON."""
-import json, sys, time
-sys.path.insert(0, "/home/pier/personal/github/pc-host/tools/verification-browser")
+import json, os, sys, time
+sys.path.insert(0, os.environ.get("SB_LIVE_BROWSER", "."))
 import soft_authn as SA, cdp
 tid = sys.argv[1]; src = sys.argv[2]
 if src.startswith("@"): src = open(src[1:]).read()

@@ -26,7 +26,28 @@ BUNDLE=$PWD/work/silverbullet-2.12.1/client_bundle/client STATE=/path/to/state \
 
 Open `http://127.0.0.1:3470/` in two windows; for separate identities use separate browser profiles. Click your own avatar in the presence pill to rename yourself.
 
-The build installs from `patches/<tag>/package-lock.json` with `npm ci` and takes the client's version string from `patches/<tag>/version.json`, because the patch changes `package.json` and neither input is in the upstream tarball. Both are pinned so that the bundle is reproducible; after a `package.json` change run `scripts/build-client.sh --relock` and commit the lock it writes. The service worker alone is not reproducible: upstream's `build/build_client.ts` stamps `cache-<Date.now()>` into it on purpose.
+The build installs from `patches/<tag>/package-lock.json` with `npm ci` and takes the client's version string from `patches/<tag>/version.json`, because the patch changes `package.json` and neither input is in the upstream tarball. Both are pinned so that the bundle is reproducible; after a `package.json` change run `scripts/build-client.sh --relock` and commit the lock it writes. The service worker is the one file upstream's `build/build_client.ts` stamps with `cache-<Date.now()>` on purpose (cache busting); `scripts/release-pack.sh` rewrites that one stamp to `cache-sb<tag>-<commit>` so a release is reproducible, and says why.
+
+## Releases, and how a slice pins them
+
+Every release is two tarballs, built from a tag by `.github/workflows/release.yml`:
+
+| artifact | what it is |
+|---|---|
+| `sb-live-client-sb<silverbullet-tag>-<commit>.tar.gz` | SilverBullet's client at that tag, rebuilt with `patches/<tag>` applied |
+| `sb-live-sidecar-<commit>.tar.gz` | `sidecar/server.mjs` with its production `node_modules` |
+
+Both hold the same root directory (`sb-live-<commit>-sb<tag>/`), so extracting both yields one tree with `client/` and `sidecar/` beside each other; both carry `LICENSE`, `NOTICE` and `SOURCE_COMMIT`. They are pure JavaScript, so one tarball serves amd64 and arm64.
+
+A consumer pins each artifact twice over: the **URL** carries the release tag, and the download is **sha256-checked** against the digest published in the release notes, before anything is extracted or run. Nothing in a tag URL is trusted to be what it was yesterday: a rotated or deleted release, a substituted asset, or an edited one fails the digest and aborts the install. That is the same shape SilverBullet's own release is pinned by.
+
+The build is reproducible, and the workflow checks it rather than claiming it: it builds the tag twice on a pinned Node and refuses to publish unless the two builds are byte-identical. To reproduce by hand, on the same Node:
+
+```sh
+git checkout <the release commit>
+scripts/release-pack.sh 2.12.1 ./dist
+sha256sum -c dist/SHA256SUMS    # the digests in the release notes
+```
 
 ## Measured (2.12.1, three isolated browser contexts, local)
 
@@ -48,3 +69,7 @@ Drivers are in `tests/` (CDP against a Chromium on :9333; they are lab scripts, 
 - SilverBullet's service worker is disabled (`SB_DISABLE_SERVICE_WORKER=1`), which is online mode.
 - Page rename or delete while the page is live, and multi-user (accounts) mode, are not tested yet.
 - Undo uses the Yjs undo manager, so it only undoes your own edits.
+
+## Licence
+
+MIT: `LICENSE`. sb-live is not a fork of SilverBullet; it is a patch series against a SilverBullet release plus a sidecar, so SilverBullet's MIT notice (Copyright 2022, Zef Hemel) is reproduced in `NOTICE` along with the licences of the sidecar's dependencies. The client artifact also carries upstream's own `LICENSE.md` at `client/.client/LICENSE.md`, as its build writes it.
