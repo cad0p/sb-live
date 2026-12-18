@@ -13,7 +13,7 @@ npx esbuild live-room.mjs --bundle --format=esm --platform=node --target=node20 
 # itself at runtime: the page and the editor are embedded as string modules.
 node -e '
 const fs=require("fs"), p=process.argv[1];
-const js=fs.readFileSync(p+"/public/editor.js","utf8"), html=fs.readFileSync(p+"/public/index.html","utf8");
-fs.writeFileSync(p+"/vendor/assets.mjs", "export const EDITOR_JS = "+JSON.stringify(js)+";\nexport const INDEX_HTML = "+JSON.stringify(html)+";\n");
+const js=fs.readFileSync(p+"/public/editor.js","utf8"), html=fs.readFileSync(p+"/public/index.html","utf8"), sw=fs.readFileSync(p+"/web/sw.js","utf8");
+fs.writeFileSync(p+"/vendor/assets.mjs", "export const EDITOR_JS = "+JSON.stringify(js)+";\nexport const INDEX_HTML = "+JSON.stringify(html)+";\nexport const SW_JS = "+JSON.stringify(sw)+";\n");
 ' "$HERE/bb-plugin"
 ls -la "$HERE/bb-plugin/vendor/assets.mjs" "$HERE/bb-plugin/public/editor.js" "$HERE/bb-plugin/vendor/live-room.mjs"
