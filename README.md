@@ -4,7 +4,7 @@ Google-Docs-style live co-editing for [SilverBullet](https://github.com/silverbu
 
 Status: prototype (2026-12-18), built and measured against SilverBullet **2.12.1**. It is not a fork. It is two things:
 
-- `patches/<tag>/` is a patch series against a SilverBullet release tag, client only. It adds `client/live/live.ts`: a Yjs doc per open page, bound to SilverBullet's own CodeMirror editor through `y-codemirror.next`, plus awareness (cursors, name labels, a presence pill). It hooks `content_manager.ts` and `codemirror/editor_state.ts`: while a page is live, SilverBullet's own save and external-patch paths stand down.
+- `patches/<tag>/` is a patch series against a SilverBullet release tag, client only. It adds `client/live/live.ts`: a Yjs doc per open page, bound to SilverBullet's own CodeMirror editor through `y-codemirror.next`, plus awareness (cursors, name labels, a presence pill). It hooks `content_manager.ts` and `codemirror/editor_state.ts`: while a page is live, SilverBullet's own save and external-patch paths stand down. The presence pill also has a **Blame** toggle (on by default): it fetches `/.live/blame/<page>` when the page or its text changes and marks agent-written lines with a soft violet tint and a left marker (tooltip `written by your agent`); every known line carries its author in the line's tooltip (`written by <alias>`). The map is never written into the `.md`.
 - `sidecar/` is a small Node server that sits in front of the **stock** SilverBullet binary:
   - it proxies everything to SilverBullet, including SSE `/.events`;
   - it serves the patched client bundle for `/.client/*` and `/service_worker.js`;
