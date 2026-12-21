@@ -11,8 +11,10 @@ Status: prototype (2026-12-18), built and measured against SilverBullet **2.12.1
   - it hosts one y-websocket room per page at `/.live/ws/<page>`.
   
   While a page is live, the sidecar holds its Y.Doc and is the only writer of its `.md`. It writes atomically, debounced 300 ms. A write to the file by anyone else (an agent, git, the SilverBullet API) is diffed into the doc and merges with live typing. Room state persists under `LIVE_STATE`, so a client that was offline across a sidecar restart still merges cleanly.
+  - **Agent cursor**: when a disk merge changes the live text, the sidecar adds a synthetic awareness peer named `your agent` (colour `#7c3aed`) with its caret/selection on the first changed range, and removes it 2.5 s after the last such write (`LIVE_AGENT_HOLD_MS`). It is shown by any open editor through the same y-codemirror awareness rendering as a person's cursor; with nobody connected nothing is set. A client that joins while the hold is active receives it in the initial awareness state.
+  - **Line authorship (blame)**: the sidecar keeps a per-line author map beside the room snapshot (`LIVE_STATE/<hash>.blame.json`, never in the `.md`): a Yjs update from a connection takes that connection's gate username (the `X-Forwarded-Preferred-Username` / `X-Forwarded-User` / `X-Forwarded-Email` header on its websocket upgrade), a disk merge takes `agent`, and lines present before any tracked change are `null`. At each applied change old and new line arrays are aligned with an LCS; lines that survive unchanged keep their author, new or changed lines take the change's author. `GET /.live/blame/<page>` answers `{"version":1,"page":"<page>","authors":[<username>|"agent"|null, ...]}`, one entry per line as `split("\n")` counts them.
 
-Auth: a websocket is admitted only if SilverBullet itself answers `rw` for that page with the caller's cookie (`GET /.fs/<page>.md`, `X-Get-Meta`). Behind an auth proxy (oauth2-proxy), the proxy authenticates first.
+Auth: a websocket, and `GET /.live/blame/<page>`, are admitted only if SilverBullet itself answers `rw` for that page with the caller's cookie (`GET /.fs/<page>.md`, `X-Get-Meta`). Behind an auth proxy (oauth2-proxy), the proxy authenticates first and sets the username header. The blame map names gate usernames, so it is answered only to callers SilverBullet says can write that page; everyone else gets 403.
 
 ## Run it locally
 
@@ -56,7 +58,7 @@ sha256sum -c dist/SHA256SUMS    # the digests in the release notes
 - One client offline while another typed, then reconnect: reconnected in 0.02 s and kept both edits.
 - An external disk write during typing merged.
 
-Drivers are in `tests/` (CDP against a Chromium on :9333; they are lab scripts, not a test suite).
+Drivers are in `tests/` (CDP against a Chromium on :9333; they are lab scripts, not a test suite). `tests/sidecar.test.mjs` is the sidecar's own hermetic test (fake SilverBullet upstream, real websockets and disk merges): run `node tests/sidecar.test.mjs` with the sidecar's `node_modules` installed (`cd sidecar && npm ci`).
 
 ## v1 limits
 
