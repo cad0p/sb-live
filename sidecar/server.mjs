@@ -55,6 +55,20 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 fs.mkdirSync(STATE, { recursive: true });
 
+// Room snapshots and blame maps under STATE are a DIRECT restic backup path in
+// pc-tenant (the sidecar's state directory, /var/lib/pc-sblive): a backup walks
+// the directory while the sidecar runs, so every file is written to a temp name
+// and renamed into place. A walk then sees each file either old or new, never a
+// half-written Yjs update or blame JSON. The .ybin/.blame pair can be one
+// flush apart; the blame map's line count is checked against the doc on load
+// and falls back to null authors, so it can only be stale, never wrong-shaped.
+let tmpSeq = 0;
+async function writeAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
+  await fsp.writeFile(tmp, data);
+  await fsp.rename(tmp, file);
+}
+
 // ---------------------------------------------------------------- pages/files
 function pageFile(page) {
   const rel = page + ".md";
@@ -226,8 +240,8 @@ class Room {
   }
 
   async persistState() {
-    await fsp.writeFile(stateFile(this.page), Y.encodeStateAsUpdate(this.doc));
-    await fsp.writeFile(blameFile(this.page), JSON.stringify({ version: 1, page: this.page, authors: this.authors }));
+    await writeAtomic(stateFile(this.page), Y.encodeStateAsUpdate(this.doc));
+    await writeAtomic(blameFile(this.page), JSON.stringify({ version: 1, page: this.page, authors: this.authors }));
   }
 
   authorFor(origin) {

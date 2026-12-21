@@ -221,9 +221,17 @@ test("person edit then agent disk write: blame map, agent caret, persistence", a
   assert.deepEqual((await blame(sc.base, "Note")).body.authors, ["pier", "pier", null]);
 
   // Room closes after idle; the map is persisted beside the room snapshot and
-  // served for a closed room, and a new room reads it back.
+  // served for a closed room, and a new room reads it back. Both files are
+  // replaced by rename, so the state dir holds complete files and no temp file.
   await c.close();
   await sleep(700);
+  const stateFiles = await fsp.readdir(sc.state);
+  assert.ok(stateFiles.some((f) => f.endsWith(".ybin")), stateFiles.join(","));
+  assert.ok(stateFiles.some((f) => f.endsWith(".blame.json")), stateFiles.join(","));
+  assert.deepEqual(stateFiles.filter((f) => f.endsWith(".tmp")), []);
+  const savedBlame = JSON.parse(await fsp.readFile(
+    path.join(sc.state, stateFiles.find((f) => f.endsWith(".blame.json"))), "utf8"));
+  assert.deepEqual(savedBlame.authors, ["pier", "pier", null]);
   assert.deepEqual((await blame(sc.base, "Note")).body.authors, ["pier", "pier", null]);
   c2 = await connect(sc.base, "Note", { "x-forwarded-preferred-username": "pier" });
   await waitFor(() => c2.text.toString().startsWith("Line one. (pier)\nLine two. (pier)"));
