@@ -1,6 +1,6 @@
-diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/client/codemirror/editor_state.ts /data/tmp/sb-live/sbclient/client/codemirror/editor_state.ts
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json a/client/codemirror/editor_state.ts b/client/codemirror/editor_state.ts
 --- a/client/codemirror/editor_state.ts	2026-10-12 08:17:40.000000000 +0200
-+++ b/client/codemirror/editor_state.ts	2026-12-18 02:48:13.998439469 +0100
++++ b/client/codemirror/editor_state.ts	2026-12-21 19:57:05.374919578 +0100
 @@ -59,6 +59,7 @@
  import { cleanModePlugins } from "./clean.ts";
  import { conflictMarkers } from "./conflict_markers.ts";
@@ -34,9 +34,9 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
        buildSharedEditorExtensions(client, mode, readOnly),
        mode.kind === "page"
          ? buildPageExtensions(client, mode.pageName)
-diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/client/content_manager.ts /data/tmp/sb-live/sbclient/client/content_manager.ts
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json a/client/content_manager.ts b/client/content_manager.ts
 --- a/client/content_manager.ts	2026-10-12 08:17:40.000000000 +0200
-+++ b/client/content_manager.ts	2026-12-18 02:46:58.876995295 +0100
++++ b/client/content_manager.ts	2026-12-21 19:57:05.375073746 +0100
 @@ -45,6 +45,7 @@
    resolveDocumentEditor,
  } from "./document_editor_resolver.ts";
@@ -115,10 +115,10 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
      const seenModified =
        this.pendingExternal?.modified ?? this.lastKnownDiskModified;
      if (
-diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/client/live/live.ts /data/tmp/sb-live/sbclient/client/live/live.ts
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json a/client/live/live.ts b/client/live/live.ts
 --- a/client/live/live.ts	1970-01-01 01:00:00.000000000 +0100
-+++ b/client/live/live.ts	2026-12-18 02:51:54.186827770 +0100
-@@ -0,0 +1,193 @@
++++ b/client/live/live.ts	2026-12-21 19:57:05.375795794 +0100
+@@ -0,0 +1,305 @@
 +// sb-live: Google-Docs-style live co-editing for a page, layered on the stock
 +// editor. One Y.Doc per open page, synced over a y-websocket room held by the
 +// sb-live sidecar, which is the only writer of the .md while the page is live.
@@ -127,8 +127,8 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
 +import * as Y from "yjs";
 +import { WebsocketProvider } from "y-websocket";
 +import { yCollab } from "y-codemirror.next";
-+import { type Extension, Prec } from "@codemirror/state";
-+import { EditorView } from "@codemirror/view";
++import { type Extension, Prec, StateEffect, type Range } from "@codemirror/state";
++import { EditorView, ViewPlugin, Decoration, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 +
 +type LiveInfo = { live: boolean; user: string | null };
 +
@@ -148,6 +148,67 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
 +let infoPromise: Promise<LiveInfo | null> | undefined;
 +let current: LiveSession | undefined;
 +let presenceEl: HTMLElement | undefined;
++
++// ---------------------------------------------------------------- line blame
++// The sidecar keeps a per-line author map (gate username, "agent" for disk
++// merges) and serves it at /.live/blame/<page>. Lines written by the agent get
++// a tint and a left marker while the Blame pill is on; every known line carries
++// its author in the line's tooltip ("written by your agent" / "written by pier").
++// The map never touches the .md.
++const AGENT_AUTHOR = "agent";
++const blameTick = StateEffect.define<null>();
++const blame = {
++  enabled: typeof localStorage !== "undefined" && localStorage.getItem("sb-live-blame") !== "0",
++  authors: [] as (string | null)[],
++  view: undefined as EditorView | undefined,
++};
++
++function authorTitle(a: string): string {
++  return a === AGENT_AUTHOR ? "written by your agent" : "written by " + a;
++}
++
++function buildBlameDecorations(view: EditorView): DecorationSet {
++  if (!blame.enabled || blame.authors.length === 0) return Decoration.none;
++  const ranges: Range<Decoration>[] = [];
++  const doc = view.state.doc;
++  for (let ln = 1; ln <= doc.lines; ln++) {
++    const a = blame.authors[ln - 1];
++    if (typeof a !== "string" || a === "") continue;
++    const attrs: Record<string, string> = {
++      "data-sb-live-author": a,
++      title: authorTitle(a),
++    };
++    if (a === AGENT_AUTHOR) attrs.class = "sb-live-agent-line";
++    ranges.push(Decoration.line({ attributes: attrs }).range(doc.line(ln).from));
++  }
++  return Decoration.set(ranges, true);
++}
++
++const blamePlugin = ViewPlugin.fromClass(
++  class {
++    decorations: DecorationSet;
++    constructor(public view: EditorView) {
++      blame.view = view;
++      this.decorations = buildBlameDecorations(view);
++    }
++    update(u: ViewUpdate) {
++      if (
++        u.docChanged ||
++        u.transactions.some((tr) => tr.effects.some((e) => e.is(blameTick)))
++      ) {
++        this.decorations = buildBlameDecorations(u.view);
++      }
++    }
++    destroy() {
++      if (blame.view === this.view) blame.view = undefined;
++    }
++  },
++  { decorations: (v) => v.decorations },
++);
++
++function refreshBlameView() {
++  if (blame.view) blame.view.dispatch({ effects: blameTick.of(null) });
++}
 +
 +export function liveInfo(): Promise<LiveInfo | null> {
 +  if (!infoPromise) {
@@ -241,12 +302,42 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
 +      // Google Docs keeps the name flag visible; y-codemirror shows it on hover.
 +      ".cm-ySelectionInfo": { opacity: "1", transitionDelay: "0s", fontFamily: "sans-serif", fontSize: "11px", top: "-1.25em" },
 +      ".cm-ySelectionCaret": { borderLeftWidth: "2px" },
++      // Agent-written lines: a soft tint and a left marker (the gutter tint).
++      ".sb-live-agent-line": {
++        backgroundColor: "rgba(124, 58, 237, 0.08)",
++        boxShadow: "inset 3px 0 0 rgba(124, 58, 237, 0.55)",
++      },
 +    }),
++    blamePlugin,
 +  ];
 +  const onAwareness = () => renderPresence();
 +  provider.awareness.on("change", onAwareness);
 +  const onStatus = () => renderPresence();
 +  provider.on("status", onStatus);
++
++  blame.authors = [];
++  refreshBlameView();
++  let blameTimer: number | undefined;
++  const loadBlame = async () => {
++    try {
++      const r = await fetch("/.live/blame/" + encodeURIComponent(pageName), {
++        cache: "no-store",
++        credentials: "same-origin",
++      });
++      if (!r.ok) return;
++      const j = await r.json();
++      if (current !== session) return;
++      blame.authors = Array.isArray(j.authors) ? j.authors : [];
++      refreshBlameView();
++    } catch {
++      // no sidecar route (old release) or offline: blame stays empty
++    }
++  };
++  const onDocUpdate = () => {
++    clearTimeout(blameTimer);
++    blameTimer = setTimeout(loadBlame, 250);
++  };
++  doc.on("update", onDocUpdate);
 +
 +  const session: LiveSession = {
 +    pageName,
@@ -255,6 +346,8 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
 +    provider,
 +    extension,
 +    destroy() {
++      clearTimeout(blameTimer);
++      doc.off("update", onDocUpdate);
 +      provider.awareness.off("change", onAwareness);
 +      provider.off("status", onStatus);
 +      provider.destroy();
@@ -265,6 +358,7 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
 +  current = session;
 +  (globalThis as any).sbLive = session; // for measurement and debugging
 +  renderPresence();
++  loadBlame();
 +  return session;
 +}
 +
@@ -310,11 +404,29 @@ diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json 
 +    }
 +    items.push(b);
 +  }
++  const blameBtn = document.createElement("button");
++  blameBtn.type = "button";
++  blameBtn.textContent = "Blame";
++  blameBtn.dataset.liveBlame = blame.enabled ? "on" : "off";
++  blameBtn.setAttribute("aria-pressed", blame.enabled ? "true" : "false");
++  blameBtn.title = blame.enabled
++    ? "Blame on: lines written by your agent are marked (click to hide)"
++    : "Blame off: click to mark lines written by your agent";
++  blameBtn.style.cssText =
++    "font:11px sans-serif;padding:2px 6px;border-radius:10px;border:1px solid rgba(127,127,127,.4);cursor:pointer;" +
++    (blame.enabled ? "background:#7c3aed;color:#fff" : "background:transparent;color:inherit");
++  blameBtn.onclick = () => {
++    blame.enabled = !blame.enabled;
++    localStorage.setItem("sb-live-blame", blame.enabled ? "1" : "0");
++    refreshBlameView();
++    renderPresence();
++  };
++  items.push(blameBtn);
 +  presenceEl.replaceChildren(...items);
 +}
-diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json sb-2.12.1/package.json /data/tmp/sb-live/sbclient/package.json
+diff -ruN -x node_modules -x client_bundle -x version.json -x package-lock.json a/package.json b/package.json
 --- a/package.json	2026-10-12 08:17:40.000000000 +0200
-+++ b/package.json	2026-12-18 02:44:23.785141701 +0100
++++ b/package.json	2026-12-21 19:57:05.375293498 +0100
 @@ -115,13 +115,18 @@
      "gitignore-parser": "0.0.2",
      "idb": "8.0.3",
